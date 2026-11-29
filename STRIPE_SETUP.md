@@ -11,7 +11,7 @@ This adds billing to the existing `Thomas-Walker-27/wristwise` project. Keep its
 
 ## 2. Vercel environment and webhook
 
-In the **existing** Vercel project, open **Settings → Environment Variables**. Set these as server variables for Production. Production here means the Vercel deployment environment; Stripe must still be in **test mode**.
+In the **existing Vercel project named `wristwiser`**, open **Settings → Environment Variables**. The GitHub repository is named `wristwise`; the separate Vercel project named `wristwise` is not the deployment target. Set these as server variables for Production. Production here means the Vercel deployment environment; Stripe must still be in **test mode**.
 
 | Variable | Value |
 | --- | --- |
@@ -73,6 +73,30 @@ stripe listen --forward-to localhost:3000/api/stripe-webhook
 ```
 
 Use the listener's `whsec_…` as the **local** `STRIPE_WEBHOOK_SECRET`, then start/restart `npm run dev`. Complete Checkout through the local app. Local forwarding and the deployed Dashboard destination have different signing secrets.
+
+## Troubleshooting a deployed checkout 503
+
+`Ready` means Vercel built and deployed the code; it does not verify runtime credentials or access to Stripe/Neon. Check the settings and deployment in project **`wristwiser`**: variables saved in a separate project named `wristwise` do not apply here. Environment changes apply to a new deployment. After editing Production variables, redeploy and use the Production domain, not an older deployment URL or Preview environment. See [Vercel environment variables](https://vercel.com/docs/environment-variables).
+
+The original `Billing request failed` log discarded the cause. The handler now logs only a controlled `stage` and `code` (and an allowlisted Stripe error code), never raw exceptions, keys, database URLs, request bodies, or user data. The 503 response also contains the safe `code`. Retry Upgrade once on the new deployment and inspect the matching `/api/billing` log:
+
+| Code / stage | What to check or change |
+| --- | --- |
+| `stripe_test_key_required` | `STRIPE_SECRET_KEY` must be a server secret key starting `sk_test_`, not `pk_test_`, `sk_live_`, a signing secret, or a quoted string. |
+| `stripe_authentication_failed` | Replace an invalid/expired test key in Vercel with a valid key from the intended Stripe test account/sandbox, then redeploy. |
+| `stripe_price_id_invalid` | `STRIPE_PRICE_ID` must contain the `price_…` ID only, not `prod_…`, a URL, or quotes. |
+| `stripe_resource_missing` at `stripe_price_lookup` | The Price ID must exist under the **same account and test sandbox** as the secret key. A live price is not available through a test key. |
+| `stripe_price_invalid` | Use an **active**, fixed recurring price: USD, **999 cents**, every **1 month**, licensed usage. Yearly, one-time, archived, or differently priced products remain rejected. |
+| `app_url_invalid` | Set `APP_URL=https://wristwiser.vercel.app` with no path, query, credentials, or quotes. A trailing slash is allowed. `localhost` is for local development and is rejected on Vercel. |
+| `stripe_resource_missing` at `stripe_subscription_lookup` / `stripe_checkout_lookup` | Neon contains a customer/session from a different test account/sandbox, or a deleted Stripe resource. Restore the original matching account/key. Do not delete subscription records or silently recreate customers to hide the mismatch. |
+| `stripe_permission_denied` | Verify Stripe API access for the configured server key/account in Stripe Workbench request logs. This assignment currently accepts `sk_test_` keys only. |
+| `database_permission_denied` / a `database_…` stage | Preserve the existing Vercel Production `DATABASE_URL`; check Neon connectivity and the role's table permissions, including permission to create the two billing tables. |
+| `stripe_invalid_request` at `stripe_checkout_create` | Inspect the matching Stripe **Workbench → Logs** request privately for a rejected parameter/account setting. Share only the safe error code/stage when requesting help. |
+| `stripe_connection_failed`, `stripe_rate_limited`, `stripe_api_error` | Check service availability and Stripe request logs; retry after the transient error is resolved. |
+
+Leading/trailing whitespace is removed from billing environment values; the test-mode, exact-price, authenticated-user, and paid-invoice checks remain enforced. API key and resource scoping are described in [Stripe API keys](https://docs.stripe.com/keys).
+
+Use **Refresh subscription status** to narrow the problem: GET `/api/billing` uses Neon and the existing session but does not call Stripe or read the Checkout configuration. If GET succeeds while Upgrade fails, focus on the Stripe/configuration stages. `STRIPE_WEBHOOK_SECRET` is used only by `/api/stripe-webhook`; a bad signing secret prevents payment synchronization **after** Checkout, but cannot cause a 503 while creating Checkout.
 
 ## What is verified
 

@@ -122,17 +122,62 @@ test('Pro and demo allowance is enforced on the recommendation server, while cli
 });
 
 test('configuration rejects live keys and incorrect recurring prices', () => {
-  const old = { key: process.env.STRIPE_SECRET_KEY, price: process.env.STRIPE_PRICE_ID, url: process.env.APP_URL };
+  const old = { key: process.env.STRIPE_SECRET_KEY, price: process.env.STRIPE_PRICE_ID, url: process.env.APP_URL, vercel: process.env.VERCEL };
   try {
-    process.env.STRIPE_SECRET_KEY = 'sk_live_placeholder'; assert.throws(stripeClient);
-    process.env.STRIPE_SECRET_KEY = 'sk_test_placeholder'; assert.ok(stripeClient());
-    process.env.STRIPE_PRICE_ID = price.id; process.env.APP_URL = 'https://wristwiser.vercel.app'; assert.equal(billingConfig().origin, process.env.APP_URL);
-    process.env.APP_URL = 'https://evil.example/path'; assert.throws(billingConfig);
+    process.env.STRIPE_SECRET_KEY = '  sk_live_placeholder\n'; assert.throws(stripeClient, { code: 'stripe_test_key_required' });
+    process.env.STRIPE_SECRET_KEY = '  sk_test_placeholder\n'; assert.ok(stripeClient());
+    process.env.STRIPE_PRICE_ID = ` ${price.id}\n`; process.env.APP_URL = ' https://wristwiser.vercel.app/\n';
+    assert.deepEqual(billingConfig(), { priceId: price.id, origin: 'https://wristwiser.vercel.app' });
+    process.env.STRIPE_PRICE_ID = 'prod_example'; assert.throws(billingConfig, { code: 'stripe_price_id_invalid' });
+    process.env.STRIPE_PRICE_ID = price.id;
+    for (const url of ['', '"https://wristwiser.vercel.app"', 'https://example.com/path', 'https://example.com?x=y', 'https://user:password@example.com']) {
+      process.env.APP_URL = url; assert.throws(billingConfig, { code: 'app_url_invalid' });
+    }
+    process.env.APP_URL = 'http://localhost:3000'; process.env.VERCEL = '1'; assert.throws(billingConfig, { code: 'app_url_invalid' });
+    delete process.env.VERCEL; assert.equal(billingConfig().origin, 'http://localhost:3000');
     assert.ok(isProPrice(price, price.id));
     for (const change of [{ livemode: true }, { unit_amount: 9999 }, { currency: 'eur' }, { recurring: { interval: 'year' } }]) assert.equal(isProPrice({ ...price, ...change }, price.id), false);
   } finally {
-    for (const [name, value] of [['STRIPE_SECRET_KEY', old.key], ['STRIPE_PRICE_ID', old.price], ['APP_URL', old.url]]) {
+    for (const [name, value] of [['STRIPE_SECRET_KEY', old.key], ['STRIPE_PRICE_ID', old.price], ['APP_URL', old.url], ['VERCEL', old.vercel]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
   }
+});
+
+test('checkout failures identify Stripe/Neon/configuration stages without leaking exception details or granting access', async t => {
+  const { db, user } = await fixture();
+  const log = t.mock.method(console, 'error', () => {});
+  const privateValue = 'do-not-log-sensitive-value';
+  try {
+    let failure, returnedPrice = price;
+    const stripe = { prices: { retrieve: async () => { if (failure) throw failure; return returnedPrice; } } };
+    const handler = createBillingHandler(() => db, () => stripe, () => config);
+    async function call(target = handler, method = 'POST') {
+      const res = response(); await target(req(method), res);
+      assert.equal(res.code, 503);
+      assert.ok(!JSON.stringify([res.data, log.mock.calls]).includes(privateValue));
+      return { res, diagnostic: log.mock.calls.at(-1).arguments[1] };
+    }
+    failure = Object.assign(new Error(privateValue), { type: 'StripeAuthenticationError', code: 'api_key_expired', raw: { key: privateValue } });
+    let result = await call();
+    assert.deepEqual(result.diagnostic, { stage: 'stripe_price_lookup', code: 'stripe_authentication_failed', stripeCode: 'api_key_expired' });
+    assert.equal(result.res.data.code, 'stripe_authentication_failed');
+    failure = Object.assign(new Error(privateValue), { type: 'StripeInvalidRequestError', code: 'resource_missing' });
+    assert.equal((await call()).diagnostic.code, 'stripe_resource_missing');
+    failure = Object.assign(new Error(privateValue), { type: 'StripePermissionError', code: privateValue });
+    assert.deepEqual((await call()).diagnostic, { stage: 'stripe_price_lookup', code: 'stripe_permission_denied' });
+    failure = null; returnedPrice = { ...price, unit_amount: 1000 };
+    assert.deepEqual((await call()).diagnostic, { stage: 'stripe_price_validation', code: 'stripe_price_invalid' });
+    assert.equal((await subscriptionAccess(db, user)).premium, false);
+    assert.equal((await db.query('SELECT * FROM billing_accounts')).rows.length, 0);
+    const brokenConfig = createBillingHandler(() => db, () => stripe, () => { throw Object.assign(new Error(privateValue), { code: 'app_url_invalid' }); });
+    assert.deepEqual((await call(brokenConfig)).diagnostic, { stage: 'stripe_configuration', code: 'app_url_invalid' });
+    const brokenDb = createBillingHandler(() => { throw Object.assign(new Error(privateValue), { code: '42501' }); });
+    assert.deepEqual((await call(brokenDb, 'GET')).diagnostic, { stage: 'database_initialize', code: 'database_permission_denied' });
+    returnedPrice = price;
+    await db.query('INSERT INTO billing_accounts (user_id, customer_id) VALUES ($1, $2)', [user.id, 'cus_other_sandbox']);
+    stripe.subscriptions = { list: async () => { throw Object.assign(new Error(privateValue), { type: 'StripeInvalidRequestError', code: 'resource_missing' }); } };
+    assert.deepEqual((await call()).diagnostic, { stage: 'stripe_subscription_lookup', code: 'stripe_resource_missing', stripeCode: 'resource_missing' });
+    assert.equal((await db.query('SELECT customer_id FROM billing_accounts')).rows[0].customer_id, 'cus_other_sandbox'); // Do not erase billing history to hide a mismatch.
+  } finally { await db.close(); }
 });
