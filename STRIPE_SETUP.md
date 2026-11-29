@@ -94,6 +94,7 @@ The original `Billing request failed` log discarded the cause. The handler now l
 | `stripe_permission_denied` | Verify Stripe API access for the configured server key/account in Stripe Workbench request logs. This assignment currently accepts `sk_test_` keys only. |
 | `database_permission_denied` / a `database_…` stage | Preserve the existing Vercel Production `DATABASE_URL`; check Neon connectivity and the role's table permissions, including permission to create the two billing tables. |
 | `stripe_invalid_request` at `stripe_checkout_create` | Inspect the matching Stripe **Workbench → Logs** request privately for a rejected parameter/account setting. Share only the safe error code/stage when requesting help. |
+| `stripe_idempotency_error` at `stripe_checkout_create` after the API compatibility update | Deploy the retry-key fix. The old code reused the same key after changing request parameters. Keys now include a fingerprint of the exact Checkout request, while identical retries keep the same key. No key rotation, billing-record deletion, or Stripe/Vercel variable change is needed for this error. |
 | `stripe_connection_failed`, `stripe_rate_limited`, `stripe_api_error` | Check service availability and Stripe request logs; retry after the transient error is resolved. |
 
 Leading/trailing whitespace is removed from billing environment values; the test-mode, exact-price, authenticated-user, and paid-invoice checks remain enforced. API key and resource scoping are described in [Stripe API keys](https://docs.stripe.com/keys).

@@ -52,13 +52,52 @@ test('checkout requires a real session and same origin, uses the trusted user/pr
     assert.deepEqual(customerParams, { email: user.email, metadata: { user_id: user.id } });
     assert.equal(checkoutParams.mode, 'subscription'); assert.deepEqual(checkoutParams.line_items, [{ price: price.id, quantity: 1 }]);
     assert.deepEqual(checkoutParams.allowed_payment_method_types, ['card']); assert.equal(checkoutParams.subscription_data.metadata.user_id, user.id);
-    assert.equal(checkoutParams.success_url, 'http://localhost:3000/account.html?checkout=success'); assert.ok(idem.includes(user.id));
+    assert.equal(checkoutParams.success_url, 'http://localhost:3000/account.html?checkout=success');
+    const firstKey = idem;
+    assert.notEqual(firstKey, `wristwise-checkout-${user.id}-first`);
     assert.equal((await db.query('SELECT * FROM billing_accounts')).rows[0].customer_id, 'cus_test_one');
     await call(req('POST')); assert.equal(creates, 1);
     listed = [{ status: 'active' }]; assert.equal((await call(req('POST'))).code, 409);
-    listed = []; session.status = 'expired'; await call(req('POST')); assert.equal(creates, 2); assert.ok(idem.endsWith('cs_test_one'));
+    listed = []; session.status = 'expired'; await call(req('POST')); assert.equal(creates, 2); assert.notEqual(idem, firstKey);
     await db.query("UPDATE sessions SET expires_at = NOW() - INTERVAL '1 day'");
     assert.equal((await call(req('POST'))).code, 401);
+  } finally { await db.close(); }
+});
+
+test('checkout avoids the legacy idempotency collision and safely retries after a database save failure', async () => {
+  const { db, user } = await fixture();
+  try {
+    await db.query('INSERT INTO billing_accounts (user_id, customer_id) VALUES ($1, $2)', [user.id, 'cus_test_one']);
+    const legacyKey = `wristwise-checkout-${user.id}-first`;
+    const requests = new Map([[legacyKey, 'old payment_method_types request']]);
+    const keys = []; let created = 0, failSave = true;
+    const session = { id: 'cs_test_retry', livemode: false, status: 'open', url: 'https://checkout.stripe.com/c/pay/test' };
+    const stripe = {
+      prices: { retrieve: async () => price },
+      subscriptions: { list: async () => ({ data: [], has_more: false }) },
+      checkout: { sessions: { create: async (params, { idempotencyKey }) => {
+        keys.push(idempotencyKey);
+        const body = JSON.stringify(params);
+        if (requests.has(idempotencyKey) && requests.get(idempotencyKey) !== body) {
+          throw Object.assign(new Error('Request parameters changed'), { type: 'StripeIdempotencyError' });
+        }
+        if (!requests.has(idempotencyKey)) { requests.set(idempotencyKey, body); created++; }
+        return session;
+      } } }
+    };
+    const wrappedDb = { query: async (sql, values) => {
+      if (sql.startsWith('UPDATE billing_accounts SET checkout_session_id') && failSave) { failSave = false; throw new Error('Temporary save failure'); }
+      return db.query(sql, values);
+    } };
+    const handler = createBillingHandler(() => wrappedDb, () => stripe, () => config);
+    const first = response(); await handler(req('POST'), first);
+    assert.equal(first.code, 503); assert.equal(first.data.code, 'database_unavailable');
+    assert.equal((await subscriptionAccess(db, user)).premium, false);
+    const retry = response(); await handler(req('POST'), retry);
+    assert.equal(retry.code, 200); assert.equal(retry.data.url, session.url);
+    assert.equal(keys.length, 2); assert.equal(keys[0], keys[1]); assert.notEqual(keys[0], legacyKey);
+    assert.equal(created, 1); assert.equal(requests.size, 2);
+    assert.equal((await db.query('SELECT checkout_session_id FROM billing_accounts')).rows[0].checkout_session_id, session.id);
   } finally { await db.close(); }
 });
 
