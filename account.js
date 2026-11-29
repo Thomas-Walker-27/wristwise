@@ -26,8 +26,57 @@ function showUser(user) {
   $('signed-out').hidden = Boolean(user);
   $('signed-in').hidden = !user;
   if (user) $('user-email').textContent = user.email;
+  loadBilling(user);
   document.dispatchEvent(new CustomEvent('account-state', { detail: { user } }));
 }
+let billingRevision = 0;
+async function billingRequest(method = 'GET') {
+  const response = await fetch('/api/billing', { method, credentials: 'same-origin',
+    ...(method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: '{}' } : {}) });
+  let data;
+  try { data = await response.json(); } catch { throw new Error('Subscription status is temporarily unavailable.'); }
+  if (!response.ok) throw new Error(data.error || 'Subscription status is temporarily unavailable.');
+  return data;
+}
+async function loadBilling(user) {
+  const current = ++billingRevision;
+  $('upgrade').disabled = true;
+  $('upgrade').hidden = false;
+  $('billing-status').textContent = '';
+  $('recommendation-limit').textContent = '10';
+  if (!user) return;
+  $('billing-status').textContent = 'Checking subscription…';
+  try {
+    const access = await billingRequest();
+    if (current !== billingRevision) return;
+    $('upgrade').hidden = access.premium;
+    $('upgrade').disabled = false;
+    $('recommendation-limit').textContent = String(access.requestLimit);
+    const checkout = new URLSearchParams(location.search).get('checkout');
+    $('billing-status').textContent = access.status === 'demo' ? 'Demo account: full WristWise Pro access without payment. 50 recommendation requests per 24 hours.' :
+      access.premium ? 'WristWise Pro active — 50 recommendation requests per 24 hours.' :
+      checkout === 'success' ? 'Checkout returned. Waiting for secure payment confirmation; refresh subscription status shortly.' :
+      checkout === 'cancelled' ? 'Checkout cancelled. Your account is still available.' :
+      access.status === 'free' ? 'Free plan: 10 recommendation requests per 24 hours. Pro includes 50.' :
+      `Subscription: ${access.status}. Pro access requires a confirmed current payment.`;
+  } catch (error) {
+    if (current === billingRevision) { $('billing-status').textContent = error.message; $('upgrade').disabled = false; }
+  }
+}
+$('refresh-subscription').addEventListener('click', () => load());
+$('upgrade').addEventListener('click', async () => {
+  const current = billingRevision;
+  $('upgrade').disabled = true;
+  $('billing-status').textContent = 'Opening Stripe test checkout…';
+  try {
+    const data = await billingRequest('POST');
+    if (current !== billingRevision) return;
+    const url = new URL(data.url);
+    if (url.protocol !== 'https:' || url.hostname !== 'checkout.stripe.com') throw new Error('Checkout returned an unexpected address.');
+    location.assign(url.href);
+  } catch (error) { if (current === billingRevision) $('billing-status').textContent = error.message; }
+  finally { if (current === billingRevision) $('upgrade').disabled = false; }
+});
 async function load() {
   $('retry').hidden = true;
   $('message').textContent = '';

@@ -1,6 +1,6 @@
 # WristWise
 
-A watch discovery and learning website for ENGR 310. The homepage, accounts, and AI recommendation workflow are implemented. Payments and paid demo access are future steps.
+A watch discovery and learning website for ENGR 310. The existing homepage, Neon accounts, and OpenAI recommendations now include Stripe **test-mode-only** subscriptions. See [Stripe setup and grading checks](STRIPE_SETUP.md).
 
 ## Development
 
@@ -24,7 +24,7 @@ Account data stays in Neon. Passwords use salted scrypt hashes; opaque sessions 
 
 After deploying, open the homepage, choose Join WristWise, create a fresh account, reload the account page, log out, and log back in. In Neon, confirm the email appears in the `users` table. Do not share screenshots containing password hashes or session data. This live test is needed to verify the Vercel environment variable and Neon permissions; local tests cannot establish those.
 
-Accounts are free and do not grant a paid subscription. This version has no email verification or password-reset flow. The required paid demo account will be provisioned when paid access is implemented.
+Accounts are free. Pro access requires a verified current subscription payment, except the signed-in `demo@demo.com` account, which has the same Pro access without payment. This version has no email verification or password-reset flow.
 
 ## AI recommendations
 
@@ -32,6 +32,6 @@ Set the secret `OPENAI_API_KEY` in Vercel Production, or in ignored `.env.local`
 
 After signing in, the account page offers budget (USD), style, preferred brands, and interests. The server calls OpenAI’s Responses API using `gpt-4.1-mini`, requests structured JSON with three watches, and validates fields and budget bounds before saving. OpenAI is sent only those preferences, without the user's account email or password. Response storage is disabled at OpenAI via `store: false`. This is not a zero-retention guarantee.
 
-Shortlists persist in the `recommendations` table; users can retrieve only their own five latest results. A database-backed atomic counter allows ten requests per account per rolling 24-hour window starting with the first request. Failed AI attempts count toward this limit to control costs. Provider requests time out after 25 seconds; the Vercel function has a 60-second maximum duration. Output is rendered as text, never injected HTML. Suggested prices are approximate, not verified live retailer prices.
+Shortlists persist in the `recommendations` table; users can retrieve only their own five latest results. A database-backed atomic counter allows ten requests for free accounts, or fifty for Pro and demo accounts, per rolling 24-hour window starting with the first request. Failed AI attempts count toward this limit to control costs. Provider requests time out after 25 seconds; the Vercel function has a 60-second maximum duration. Output is rendered as text, never injected HTML. Suggested prices are approximate, not verified live retailer prices.
 
 To verify the live integration, log in, enter a realistic budget such as $100–$500, choose a style, and request a shortlist. Confirm three useful matches appear, refresh to check saved history, and log in as another account to check that history is private. If the service reports a billing limit, check the OpenAI API project's billing and rate limits. If it reports missing configuration, verify `OPENAI_API_KEY` is a Production variable and redeploy. Never share its value in logs or screenshots.
