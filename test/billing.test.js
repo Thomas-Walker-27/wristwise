@@ -51,7 +51,7 @@ test('checkout requires a real session and same origin, uses the trusted user/pr
     const result = await call(req('POST')); assert.equal(result.code, 200); assert.equal(result.data.url, session.url);
     assert.deepEqual(customerParams, { email: user.email, metadata: { user_id: user.id } });
     assert.equal(checkoutParams.mode, 'subscription'); assert.deepEqual(checkoutParams.line_items, [{ price: price.id, quantity: 1 }]);
-    assert.deepEqual(checkoutParams.payment_method_types, ['card']); assert.equal(checkoutParams.subscription_data.metadata.user_id, user.id);
+    assert.deepEqual(checkoutParams.allowed_payment_method_types, ['card']); assert.equal(checkoutParams.subscription_data.metadata.user_id, user.id);
     assert.equal(checkoutParams.success_url, 'http://localhost:3000/account.html?checkout=success'); assert.ok(idem.includes(user.id));
     assert.equal((await db.query('SELECT * FROM billing_accounts')).rows[0].customer_id, 'cus_test_one');
     await call(req('POST')); assert.equal(creates, 1);
@@ -59,6 +59,42 @@ test('checkout requires a real session and same origin, uses the trusted user/pr
     listed = []; session.status = 'expired'; await call(req('POST')); assert.equal(creates, 2); assert.ok(idem.endsWith('cs_test_one'));
     await db.query("UPDATE sessions SET expires_at = NOW() - INTERVAL '1 day'");
     assert.equal((await call(req('POST'))).code, 401);
+  } finally { await db.close(); }
+});
+
+test('real Stripe SDK serializes an Endive-compatible card-only recurring Checkout request', async () => {
+  const { db, user } = await fixture();
+  try {
+    await db.query('INSERT INTO billing_accounts (user_id, customer_id) VALUES ($1, $2)', [user.id, 'cus_test_one']);
+    let checkoutBody, checkoutVersion;
+    // Mock only HTTP transport. Use the installed SDK's real serialization and API version.
+    const stripe = new Stripe('sk_test_local_placeholder', {
+      maxNetworkRetries: 0,
+      httpClient: Stripe.createFetchHttpClient(async (url, options) => {
+        const path = new URL(url).pathname;
+        let data, status = 200;
+        if (path === `/v1/prices/${price.id}`) data = price;
+        else if (path === '/v1/subscriptions') data = { object: 'list', data: [], has_more: false };
+        else if (path === '/v1/checkout/sessions') {
+          checkoutBody = new URLSearchParams(options.body);
+          checkoutVersion = new Headers(options.headers).get('stripe-version');
+          // Stripe Endive removed the legacy parameter; its presence must fail this flow.
+          if ([...checkoutBody.keys()].some(key => key.startsWith('payment_method_types'))) {
+            status = 400; data = { error: { type: 'invalid_request_error', param: 'payment_method_types', message: 'payment_method_types is no longer supported' } };
+          } else data = { id: 'cs_test_serialized', livemode: false, url: 'https://checkout.stripe.com/c/pay/test' };
+        } else throw new Error('Unexpected Stripe API path in test');
+        return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+      })
+    });
+    const handler = createBillingHandler(() => db, () => stripe, () => config);
+    const res = response(); await handler(req('POST'), res);
+    assert.equal(res.code, 200);
+    assert.equal(checkoutVersion, '2026-11-18.endive');
+    assert.equal(checkoutBody.get('allowed_payment_method_types[0]'), 'card');
+    assert.equal(checkoutBody.get('mode'), 'subscription');
+    assert.equal(checkoutBody.get('line_items[0][price]'), price.id);
+    assert.equal(checkoutBody.get('subscription_data[metadata][user_id]'), user.id);
+    assert.equal((await db.query('SELECT checkout_session_id FROM billing_accounts')).rows[0].checkout_session_id, 'cs_test_serialized');
   } finally { await db.close(); }
 });
 

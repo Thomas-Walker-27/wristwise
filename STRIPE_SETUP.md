@@ -76,6 +76,8 @@ Use the listener's `whsec_…` as the **local** `STRIPE_WEBHOOK_SECRET`, then st
 
 ## Troubleshooting a deployed checkout 503
 
+Stripe SDK 23 uses the Endive API, which [removed `payment_method_types` from Checkout creation](https://docs.stripe.com/changelog/endive/2026-09-30/remove-payment-method-types-checkout-sessions). This app uses `allowed_payment_method_types: ['card']`. A `stripe_invalid_request` error at `stripe_checkout_create` mentioning `payment_method_types` means the deployment is running the old request format: deploy the compatibility fix to **`wristwiser`**. Changing API keys or the Price ID does not fix a removed request parameter.
+
 `Ready` means Vercel built and deployed the code; it does not verify runtime credentials or access to Stripe/Neon. Check the settings and deployment in project **`wristwiser`**: variables saved in a separate project named `wristwise` do not apply here. Environment changes apply to a new deployment. After editing Production variables, redeploy and use the Production domain, not an older deployment URL or Preview environment. See [Vercel environment variables](https://vercel.com/docs/environment-variables).
 
 The original `Billing request failed` log discarded the cause. The handler now logs only a controlled `stage` and `code` (and an allowlisted Stripe error code), never raw exceptions, keys, database URLs, request bodies, or user data. The 503 response also contains the safe `code`. Retry Upgrade once on the new deployment and inspect the matching `/api/billing` log:
@@ -101,5 +103,7 @@ Use **Refresh subscription status** to narrow the problem: GET `/api/billing` us
 ## What is verified
 
 `npm test` runs account, recommendation, and billing integration tests against isolated PGlite Postgres. Stripe API responses and OpenAI responses are mocked. Webhook tests use the real Stripe SDK's HMAC signing/verification over raw bytes. They cover invalid/tampered signatures, live-mode rejection, trusted user/price selection, persisted customer/session data, checkout reuse, demo bypass, unpaid subscriptions, paid access, replay/older events, renewal failure, cancellation, price mismatch, expiry, private account access, retries, and server-enforced quotas. `npm run build` checks the existing static asset build.
+
+The Checkout compatibility regression uses the real Stripe SDK's request serialization and API-version header with a mocked HTTP endpoint that rejects the removed `payment_method_types` parameter.
 
 These tests do **not** establish real Stripe Checkout behavior, Vercel raw-body handling, webhook delivery, Neon deployment permissions, or real OpenAI output. Those require the deployed checklist above with securely configured credentials. No Stripe keys are provisioned by this code change, and no real payment should ever be made for this assignment.
