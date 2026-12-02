@@ -31,8 +31,9 @@ async function fixture() {
 }
 
 test('live mode requires explicit opt-in and matching live keys; public pricing needs no database or secrets', async () => {
-  const saved = { mode: process.env.STRIPE_MODE, key: process.env.STRIPE_SECRET_KEY };
+  const saved = { mode: process.env.STRIPE_MODE, key: process.env.STRIPE_SECRET_KEY, backup: process.env.STRIPE_SECRET_KEY_BACKUP };
   try {
+    delete process.env.STRIPE_SECRET_KEY_BACKUP;
     delete process.env.STRIPE_MODE; process.env.STRIPE_SECRET_KEY = 'sk_live_local_placeholder';
     assert.equal(stripeMode(), 'test'); assert.throws(stripeClient, { code: 'stripe_test_key_required' });
     for (const mode of ['test', 'live']) {
@@ -56,9 +57,31 @@ test('live mode requires explicit opt-in and matching live keys; public pricing 
     assert.equal(response.code, 200); assert.equal(response.data.mode, 'live'); assert.match(response.data.label, /\$1 one-time/);
     assert.deepEqual(Object.keys(response.data).sort(), ['description', 'label', 'mode']);
   } finally {
-    for (const [name, value] of [['STRIPE_MODE', saved.mode], ['STRIPE_SECRET_KEY', saved.key]]) {
+    for (const [name, value] of [['STRIPE_MODE', saved.mode], ['STRIPE_SECRET_KEY', saved.key], ['STRIPE_SECRET_KEY_BACKUP', saved.backup]]) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
+  }
+});
+
+test('saved backup keys work without revealing them and cannot bypass mode or key-type checks', () => {
+  const names = ['STRIPE_MODE', 'STRIPE_SECRET_KEY', 'STRIPE_SECRET_KEY_BACKUP'];
+  const saved = names.map(name => process.env[name]);
+  try {
+    process.env.STRIPE_MODE = 'live';
+    process.env.STRIPE_SECRET_KEY = 'whsec_misplaced_placeholder';
+    process.env.STRIPE_SECRET_KEY_BACKUP = '  rk_live_local_placeholder\n';
+    assert.ok(stripeClient());
+    delete process.env.STRIPE_SECRET_KEY; assert.ok(stripeClient());
+    for (const backup of ['', 'whsec_local_placeholder', 'pk_live_local_placeholder', 'sk_test_local_placeholder', 'rk_test_local_placeholder']) {
+      process.env.STRIPE_SECRET_KEY_BACKUP = backup;
+      assert.throws(stripeClient, { code: 'stripe_live_key_required' });
+    }
+    process.env.STRIPE_SECRET_KEY = 'sk_live_local_placeholder'; assert.ok(stripeClient());
+    delete process.env.STRIPE_MODE; process.env.STRIPE_SECRET_KEY_BACKUP = 'rk_live_local_placeholder';
+    assert.throws(stripeClient, { code: 'stripe_test_key_required' }); // Backups never implicitly turn live mode on.
+    process.env.STRIPE_SECRET_KEY_BACKUP = 'rk_test_local_placeholder'; assert.ok(stripeClient());
+  } finally {
+    names.forEach((name, i) => { if (saved[i] === undefined) delete process.env[name]; else process.env[name] = saved[i]; });
   }
 });
 

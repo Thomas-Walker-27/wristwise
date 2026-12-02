@@ -12,11 +12,14 @@ This adds billing to the existing `Thomas-Walker-27/wristwise` project. Keep its
    | --- | --- |
    | `STRIPE_MODE` | `live` |
    | `STRIPE_SECRET_KEY` | Your live account's server key: `rk_live_…` (restricted) or `sk_live_…`. Never share it in chat or commit it. |
+   | `STRIPE_SECRET_KEY_BACKUP` | Optional saved server key. If the primary is missing or has the wrong type/mode, the app uses a backup with a matching live prefix. |
    | `STRIPE_PRICE_ID` | The live $1 one-time `price_…` ID. |
    | `STRIPE_WEBHOOK_SECRET` | The **live destination's** `whsec_…` signing secret. |
    | `APP_URL` | `https://wristwiser.vercel.app` |
 
    Preserve `DATABASE_URL` and `OPENAI_API_KEY`. The key, price, and webhook must all belong to the same live Stripe account. No publishable browser key is needed. The code does not provision or reveal keys.
+
+   Saved Vercel Secret values may not be retrievable in the edit form. If the new key was already saved under `STRIPE_SECRET_KEY_BACKUP`, it can be consumed directly by the server without copying or revealing it. The primary key is preferred whenever its type/mode matches; the backup is not a retry for expired credentials or denied permissions. Both variables remain server-only, and neither publishable keys nor signing secrets qualify. `STRIPE_MODE=live` is still mandatory for live requests.
 
    In Stripe's key setup, choose **Building your own integration → Start with a template → One-time payments**. Restricted keys are supported; a full-access key is not required. The integration needs **Checkout Sessions: Write**, **Customers: Write**, **Prices: Read**, **PaymentIntents: Read**, and **Charges: Read**, including reads of expanded payment/charge data. Leave unrelated products and payout permissions out. If Stripe returns `stripe_permission_denied`, inspect the failed request in Workbench and correct the needed resource permission instead of granting full account access. Both `rk_live_…` and `sk_live_…` go in the existing variable named `STRIPE_SECRET_KEY`.
 4. Redeploy **after saving all variables**, then wait for the new Production deployment to be Ready. The existing page layout stays the same; pricing becomes **Get WristWise Pro — $1 one-time**, clearly marked as a real payment with no subscription. If it still shows test pricing, check `STRIPE_MODE` and the deployment's project/commit.
