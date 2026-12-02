@@ -4,7 +4,7 @@ import handler from '../api/auth.js';
 import recommendations from '../api/recommendations.js';
 import billing from '../api/billing.js';
 import webhook from '../api/stripe-webhook.js';
-const files = { '/watches.js': ['watches.js', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/account.html': ['account.html', 'text/html'], '/account.js': ['account.js', 'text/javascript'], '/account.css': ['account.css', 'text/css'] };
+const files = { '/billing-plan.js': ['billing-plan.js', 'text/javascript'], '/watches.js': ['watches.js', 'text/javascript'], '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'], '/account.html': ['account.html', 'text/html'], '/account.js': ['account.js', 'text/javascript'], '/account.css': ['account.css', 'text/css'] };
 http.createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;
   const api = { '/api/auth': handler, '/api/recommendations': recommendations, '/api/billing': billing, '/api/stripe-webhook': webhook }[path];

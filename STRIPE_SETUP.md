@@ -1,6 +1,35 @@
 # WristWise Stripe assignment setup
 
-This adds billing to the existing `Thomas-Walker-27/wristwise` project. Keep its current Vercel project, Neon `DATABASE_URL`, authentication, and `OPENAI_API_KEY`. No redesign or new auth provider is needed. This integration intentionally rejects live Stripe secret keys and live events.
+This adds billing to the existing `Thomas-Walker-27/wristwise` project. Keep its current Vercel project **`wristwiser`**, Neon `DATABASE_URL`, authentication, and `OPENAI_API_KEY`. No redesign or new auth provider is needed. Mode defaults to `test`; live keys/payments require explicitly setting `STRIPE_MODE=live`.
+
+## Week 4: live $1 one-time payment
+
+1. Finish account activation in Stripe and select the **live account**, not the sandbox. In the live Product catalog, create **WristWise — Class Purchase**, with a fixed **$1.00 USD one-time price**. Copy the `price_…` Price ID. The code rejects any other amount, currency, recurring price, or test price in live mode.
+2. Create a **live** webhook destination for `https://wristwiser.vercel.app/api/stripe-webhook`, using API version **2026-11-18.endive**. Subscribe to **`checkout.session.completed`** and **`charge.refunded`**. Copy this live destination's `whsec_…` signing secret. The old sandbox destination's secret will not work for live events.
+3. In Vercel project **`wristwiser` → Settings → Environment Variables → Production**, configure:
+
+   | Variable | Live value |
+   | --- | --- |
+   | `STRIPE_MODE` | `live` |
+   | `STRIPE_SECRET_KEY` | Your live account's `sk_live_…` server secret; never share it in chat or commit it. |
+   | `STRIPE_PRICE_ID` | The live $1 one-time `price_…` ID. |
+   | `STRIPE_WEBHOOK_SECRET` | The **live destination's** `whsec_…` signing secret. |
+   | `APP_URL` | `https://wristwiser.vercel.app` |
+
+   Preserve `DATABASE_URL` and `OPENAI_API_KEY`. The key, price, and webhook must all belong to the same live Stripe account. No publishable browser key is needed. The code does not provision or reveal keys.
+4. Redeploy **after saving all variables**, then wait for the new Production deployment to be Ready. The existing page layout stays the same; pricing becomes **Get WristWise Pro — $1 one-time**, clearly marked as a real payment with no subscription. If it still shows test pricing, check `STRIPE_MODE` and the deployment's project/commit.
+5. Log in using a normal account (not `demo@demo.com`). Old test subscriptions do not grant live access or reuse test customers. Click the $1 button, verify the total is **$1.00 USD** on Stripe's hosted page, and complete the actual purchase with your own real card. There is no recurring subscription. The app never handles card numbers.
+6. Return to WristWise and click **Refresh access status**. It should show **WristWise Pro active** and remain active after reloading. A return URL alone never grants access: the signed webhook retrieves the current Stripe Session, PaymentIntent, charge, and line items, checks the exact amount/price/mode/account, and saves the verified purchase in Neon.
+7. For Canvas, open the **live** payment in Stripe and take a screenshot showing **$1.00**, **Succeeded**, and enough Dashboard context to establish live mode. Redact personal/payment details. Capture this **before** optionally refunding yourself.
+8. Optional: refund the payment from Stripe. A full refund removes this purchase's Pro access after the signed refund event. The demo account still has Pro. Stripe processing fees may not be returned. If delivery fails, fix the configuration and resend failed webhook events from Stripe.
+
+The first request creates `live_billing_accounts` and `live_purchases` alongside the unchanged sandbox tables. A paid live purchase grants the same 50-request daily Pro allowance without recurring billing. Duplicate webhook deliveries are idempotent, and a delayed paid event cannot reverse a recorded refund. Never delete billing rows or disable signature/payment checks to force access.
+
+### Live checks and limits of local tests
+
+Local tests cover explicit mode opt-in, matching key prefixes, the real SDK's serialized one-time/card-only request against a mocked transport, exact price validation, authenticated ownership, separation from sandbox rows, signed paid/unpaid events, replay, refund removal, private access, and Pro recommendation quotas. **No real Stripe payment is executed by tests.** Live account activation, key/Price configuration, deployed webhook delivery, Vercel raw-body handling, and actual Neon/OpenAI behavior require the manual steps above.
+
+The remaining sections document the original **sandbox subscription flow**. Use matching test credentials and `STRIPE_MODE=test` when following them.
 
 ## 1. Create the test product and monthly price
 
@@ -17,6 +46,7 @@ In the **existing Vercel project named `wristwiser`**, open **Settings → Envir
 | --- | --- |
 | `DATABASE_URL` | Preserve the existing Neon connection string. |
 | `OPENAI_API_KEY` | Preserve the existing server-side OpenAI key. |
+| `STRIPE_MODE` | `test` (or leave unset for the safe default). |
 | `STRIPE_SECRET_KEY` | The Stripe `sk_test_…` secret from step 1. |
 | `STRIPE_PRICE_ID` | The test monthly `price_…` ID. |
 | `STRIPE_WEBHOOK_SECRET` | The endpoint signing secret `whsec_…` from the next step. |
@@ -88,7 +118,8 @@ The original `Billing request failed` log discarded the cause. The handler now l
 | `stripe_authentication_failed` | Replace an invalid/expired test key in Vercel with a valid key from the intended Stripe test account/sandbox, then redeploy. |
 | `stripe_price_id_invalid` | `STRIPE_PRICE_ID` must contain the `price_…` ID only, not `prod_…`, a URL, or quotes. |
 | `stripe_resource_missing` at `stripe_price_lookup` | The Price ID must exist under the **same account and test sandbox** as the secret key. A live price is not available through a test key. |
-| `stripe_price_invalid` | Use an **active**, fixed recurring price: USD, **999 cents**, every **1 month**, licensed usage. Yearly, one-time, archived, or differently priced products remain rejected. |
+| `stripe_price_invalid` | Use an active price matching the configured mode: **test** requires USD **999 cents**, recurring every **1 month**, licensed usage; **live** requires USD **100 cents**, **one-time**. Other prices remain rejected. |
+| `stripe_live_key_required` / `stripe_mode_invalid` | Set `STRIPE_MODE` to exactly `live` or `test`; the key prefix must match (`sk_live_` for live, `sk_test_` for test). A live key alone never enables live payments. |
 | `app_url_invalid` | Set `APP_URL=https://wristwiser.vercel.app` with no path, query, credentials, or quotes. A trailing slash is allowed. `localhost` is for local development and is rejected on Vercel. |
 | `stripe_resource_missing` at `stripe_subscription_lookup` / `stripe_checkout_lookup` | Neon contains a customer/session from a different test account/sandbox, or a deleted Stripe resource. Restore the original matching account/key. Do not delete subscription records or silently recreate customers to hide the mismatch. |
 | `stripe_permission_denied` | Verify Stripe API access for the configured server key/account in Stripe Workbench request logs. This assignment currently accepts `sk_test_` keys only. |
@@ -107,4 +138,4 @@ Use **Refresh subscription status** to narrow the problem: GET `/api/billing` us
 
 The Checkout compatibility regression uses the real Stripe SDK's request serialization and API-version header with a mocked HTTP endpoint that rejects the removed `payment_method_types` parameter.
 
-These tests do **not** establish real Stripe Checkout behavior, Vercel raw-body handling, webhook delivery, Neon deployment permissions, or real OpenAI output. Those require the deployed checklist above with securely configured credentials. No Stripe keys are provisioned by this code change, and no real payment should ever be made for this assignment.
+These tests do **not** establish real Stripe Checkout behavior, Vercel raw-body handling, webhook delivery, Neon deployment permissions, or real OpenAI output. Those require the deployed checklist above with securely configured credentials. No Stripe keys are provisioned by this code. The live assignment intentionally uses a real $1 payment after activation and configuration; the account owner completes that purchase manually.

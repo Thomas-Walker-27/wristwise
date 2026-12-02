@@ -1,6 +1,6 @@
 # WristWise
 
-A watch discovery and learning website for ENGR 310. The existing homepage, Neon accounts, and OpenAI recommendations now include Stripe **test-mode-only** subscriptions. See [Stripe setup and grading checks](STRIPE_SETUP.md).
+A watch discovery and learning website for ENGR 310. The existing homepage, Neon accounts, and OpenAI recommendations include Stripe test subscriptions and an explicitly enabled **$1 live one-time purchase** for the class assignment. See [Stripe setup and grading checks](STRIPE_SETUP.md).
 
 ## Development
 
@@ -24,7 +24,7 @@ Account data stays in Neon. Passwords use salted scrypt hashes; opaque sessions 
 
 After deploying, open the homepage, choose Join WristWise, create a fresh account, reload the account page, log out, and log back in. In Neon, confirm the email appears in the `users` table. Do not share screenshots containing password hashes or session data. This live test is needed to verify the Vercel environment variable and Neon permissions; local tests cannot establish those.
 
-Accounts are free. Pro access requires a verified current subscription payment, except the signed-in `demo@demo.com` account, which has the same Pro access without payment. This version has no email verification or password-reset flow.
+Accounts are free. In test mode, Pro requires a verified current test subscription payment. In live mode, Pro requires a verified $1 purchase that has not been fully refunded. Test and live billing records are separate. The signed-in `demo@demo.com` account has full Pro access without payment in both modes. This version has no email verification or password-reset flow.
 
 ## AI recommendations
 

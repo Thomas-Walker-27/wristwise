@@ -34,8 +34,8 @@ async function billingRequest(method = 'GET') {
   const response = await fetch('/api/billing', { method, credentials: 'same-origin',
     ...(method === 'POST' ? { headers: { 'Content-Type': 'application/json' }, body: '{}' } : {}) });
   let data;
-  try { data = await response.json(); } catch { throw new Error('Subscription status is temporarily unavailable.'); }
-  if (!response.ok) throw new Error(data.error || 'Subscription status is temporarily unavailable.');
+  try { data = await response.json(); } catch { throw new Error('Access status is temporarily unavailable.'); }
+  if (!response.ok) throw new Error(data.error || 'Access status is temporarily unavailable.');
   return data;
 }
 async function loadBilling(user) {
@@ -45,10 +45,12 @@ async function loadBilling(user) {
   $('billing-status').textContent = '';
   $('recommendation-limit').textContent = '10';
   if (!user) return;
-  $('billing-status').textContent = 'Checking subscription…';
+  $('billing-status').textContent = 'Checking Pro access…';
   try {
     const access = await billingRequest();
     if (current !== billingRevision) return;
+    $('upgrade').textContent = access.plan.label;
+    $('billing-description').textContent = access.plan.description;
     $('upgrade').hidden = access.premium;
     $('upgrade').disabled = false;
     $('recommendation-limit').textContent = String(access.requestLimit);
@@ -58,6 +60,7 @@ async function loadBilling(user) {
       checkout === 'success' ? 'Checkout returned. Waiting for secure payment confirmation; refresh subscription status shortly.' :
       checkout === 'cancelled' ? 'Checkout cancelled. Your account is still available.' :
       access.status === 'free' ? 'Free plan: 10 recommendation requests per 24 hours. Pro includes 50.' :
+      access.status === 'refunded' ? 'Your live purchase was refunded. Pro access is no longer active.' :
       `Subscription: ${access.status}. Pro access requires a confirmed current payment.`;
   } catch (error) {
     if (current === billingRevision) { $('billing-status').textContent = error.message; $('upgrade').disabled = false; }
@@ -67,7 +70,7 @@ $('refresh-subscription').addEventListener('click', () => load());
 $('upgrade').addEventListener('click', async () => {
   const current = billingRevision;
   $('upgrade').disabled = true;
-  $('billing-status').textContent = 'Opening Stripe test checkout…';
+  $('billing-status').textContent = 'Opening secure Stripe checkout…';
   try {
     const data = await billingRequest('POST');
     if (current !== billingRevision) return;
