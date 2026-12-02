@@ -35,8 +35,17 @@ test('live mode requires explicit opt-in and matching live keys; public pricing 
   try {
     delete process.env.STRIPE_MODE; process.env.STRIPE_SECRET_KEY = 'sk_live_local_placeholder';
     assert.equal(stripeMode(), 'test'); assert.throws(stripeClient, { code: 'stripe_test_key_required' });
-    process.env.STRIPE_MODE = ' live '; assert.ok(stripeClient());
-    process.env.STRIPE_SECRET_KEY = 'sk_test_local_placeholder'; assert.throws(stripeClient, { code: 'stripe_live_key_required' });
+    for (const mode of ['test', 'live']) {
+      process.env.STRIPE_MODE = ` ${mode} `;
+      for (const prefix of [`sk_${mode}_`, `rk_${mode}_`]) {
+        process.env.STRIPE_SECRET_KEY = ` ${prefix}local_placeholder\n`; assert.ok(stripeClient());
+      }
+      const otherMode = mode === 'live' ? 'test' : 'live';
+      for (const key of [`sk_${otherMode}_local_placeholder`, `rk_${otherMode}_local_placeholder`, `pk_${mode}_local_placeholder`, 'whsec_local_placeholder', '']) {
+        process.env.STRIPE_SECRET_KEY = key;
+        assert.throws(stripeClient, { code: mode === 'live' ? 'stripe_live_key_required' : 'stripe_test_key_required' });
+      }
+    }
     process.env.STRIPE_MODE = 'typo'; assert.throws(stripeMode, { code: 'stripe_mode_invalid' });
     assert.equal(isLivePrice(price, price.id), true);
     for (const change of [{ livemode: false }, { unit_amount: 999 }, { currency: 'eur' }, { type: 'recurring' }, { recurring: { interval: 'month' } }]) {

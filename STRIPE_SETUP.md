@@ -11,12 +11,14 @@ This adds billing to the existing `Thomas-Walker-27/wristwise` project. Keep its
    | Variable | Live value |
    | --- | --- |
    | `STRIPE_MODE` | `live` |
-   | `STRIPE_SECRET_KEY` | Your live account's `sk_live_…` server secret; never share it in chat or commit it. |
+   | `STRIPE_SECRET_KEY` | Your live account's server key: `rk_live_…` (restricted) or `sk_live_…`. Never share it in chat or commit it. |
    | `STRIPE_PRICE_ID` | The live $1 one-time `price_…` ID. |
    | `STRIPE_WEBHOOK_SECRET` | The **live destination's** `whsec_…` signing secret. |
    | `APP_URL` | `https://wristwiser.vercel.app` |
 
    Preserve `DATABASE_URL` and `OPENAI_API_KEY`. The key, price, and webhook must all belong to the same live Stripe account. No publishable browser key is needed. The code does not provision or reveal keys.
+
+   In Stripe's key setup, choose **Building your own integration → Start with a template → One-time payments**. Restricted keys are supported; a full-access key is not required. The integration needs **Checkout Sessions: Write**, **Customers: Write**, **Prices: Read**, **PaymentIntents: Read**, and **Charges: Read**, including reads of expanded payment/charge data. Leave unrelated products and payout permissions out. If Stripe returns `stripe_permission_denied`, inspect the failed request in Workbench and correct the needed resource permission instead of granting full account access. Both `rk_live_…` and `sk_live_…` go in the existing variable named `STRIPE_SECRET_KEY`.
 4. Redeploy **after saving all variables**, then wait for the new Production deployment to be Ready. The existing page layout stays the same; pricing becomes **Get WristWise Pro — $1 one-time**, clearly marked as a real payment with no subscription. If it still shows test pricing, check `STRIPE_MODE` and the deployment's project/commit.
 5. Log in using a normal account (not `demo@demo.com`). Old test subscriptions do not grant live access or reuse test customers. Click the $1 button, verify the total is **$1.00 USD** on Stripe's hosted page, and complete the actual purchase with your own real card. There is no recurring subscription. The app never handles card numbers.
 6. Return to WristWise and click **Refresh access status**. It should show **WristWise Pro active** and remain active after reloading. A return URL alone never grants access: the signed webhook retrieves the current Stripe Session, PaymentIntent, charge, and line items, checks the exact amount/price/mode/account, and saves the verified purchase in Neon.
@@ -36,7 +38,7 @@ The remaining sections document the original **sandbox subscription flow**. Use 
 1. In the [Stripe Dashboard](https://dashboard.stripe.com/), select **Test mode** (or a Stripe sandbox) and stay there for every step. Use one consistent test account/sandbox for the key, product, price, and webhook.
 2. In **Product catalog → Add product**, name it **WristWise Pro**. Set a fixed recurring price of **$9.99 USD**, billed **monthly**, quantity 1. Do not add a trial, coupon, or metered billing.
 3. Copy the recurring **Price ID** beginning `price_` into `STRIPE_PRICE_ID`. Do not use the `prod_` Product ID. The server verifies test mode, USD, 999 cents, and a one-month interval.
-4. Under **Developers → API keys**, obtain the **test secret key** (`sk_test_…`). Save it securely as `STRIPE_SECRET_KEY`. Stripe-hosted Checkout needs no publishable browser key here.
+4. Under **Developers → API keys**, obtain the **test server key** (`sk_test_…` or a restricted `rk_test_…` with the necessary billing permissions). Save it securely as `STRIPE_SECRET_KEY`. Stripe-hosted Checkout needs no publishable browser key here.
 
 ## 2. Vercel environment and webhook
 
@@ -47,7 +49,7 @@ In the **existing Vercel project named `wristwiser`**, open **Settings → Envir
 | `DATABASE_URL` | Preserve the existing Neon connection string. |
 | `OPENAI_API_KEY` | Preserve the existing server-side OpenAI key. |
 | `STRIPE_MODE` | `test` (or leave unset for the safe default). |
-| `STRIPE_SECRET_KEY` | The Stripe `sk_test_…` secret from step 1. |
+| `STRIPE_SECRET_KEY` | The Stripe `sk_test_…` or restricted `rk_test_…` secret from step 1. |
 | `STRIPE_PRICE_ID` | The test monthly `price_…` ID. |
 | `STRIPE_WEBHOOK_SECRET` | The endpoint signing secret `whsec_…` from the next step. |
 | `APP_URL` | `https://wristwiser.vercel.app` (exact origin, no path/query). |
@@ -114,15 +116,15 @@ The original `Billing request failed` log discarded the cause. The handler now l
 
 | Code / stage | What to check or change |
 | --- | --- |
-| `stripe_test_key_required` | `STRIPE_SECRET_KEY` must be a server secret key starting `sk_test_`, not `pk_test_`, `sk_live_`, a signing secret, or a quoted string. |
+| `stripe_test_key_required` | `STRIPE_SECRET_KEY` must be a server key starting `sk_test_` or `rk_test_`, not a publishable key, live key, signing secret, or quoted string. |
 | `stripe_authentication_failed` | Replace an invalid/expired test key in Vercel with a valid key from the intended Stripe test account/sandbox, then redeploy. |
 | `stripe_price_id_invalid` | `STRIPE_PRICE_ID` must contain the `price_…` ID only, not `prod_…`, a URL, or quotes. |
 | `stripe_resource_missing` at `stripe_price_lookup` | The Price ID must exist under the **same account and test sandbox** as the secret key. A live price is not available through a test key. |
 | `stripe_price_invalid` | Use an active price matching the configured mode: **test** requires USD **999 cents**, recurring every **1 month**, licensed usage; **live** requires USD **100 cents**, **one-time**. Other prices remain rejected. |
-| `stripe_live_key_required` / `stripe_mode_invalid` | Set `STRIPE_MODE` to exactly `live` or `test`; the key prefix must match (`sk_live_` for live, `sk_test_` for test). A live key alone never enables live payments. |
+| `stripe_live_key_required` / `stripe_mode_invalid` | Set `STRIPE_MODE` to exactly `live` or `test`; the server key must match (`sk_live_`/`rk_live_` for live, `sk_test_`/`rk_test_` for test). A live key alone never enables live payments. |
 | `app_url_invalid` | Set `APP_URL=https://wristwiser.vercel.app` with no path, query, credentials, or quotes. A trailing slash is allowed. `localhost` is for local development and is rejected on Vercel. |
 | `stripe_resource_missing` at `stripe_subscription_lookup` / `stripe_checkout_lookup` | Neon contains a customer/session from a different test account/sandbox, or a deleted Stripe resource. Restore the original matching account/key. Do not delete subscription records or silently recreate customers to hide the mismatch. |
-| `stripe_permission_denied` | Verify Stripe API access for the configured server key/account in Stripe Workbench request logs. This assignment currently accepts `sk_test_` keys only. |
+| `stripe_permission_denied` | Verify the configured key/account in Workbench request logs. For restricted keys, grant the needed resource permission listed above; do not replace it with a publishable key. |
 | `database_permission_denied` / a `database_…` stage | Preserve the existing Vercel Production `DATABASE_URL`; check Neon connectivity and the role's table permissions, including permission to create the two billing tables. |
 | `stripe_invalid_request` at `stripe_checkout_create` | Inspect the matching Stripe **Workbench → Logs** request privately for a rejected parameter/account setting. Share only the safe error code/stage when requesting help. |
 | `stripe_idempotency_error` at `stripe_checkout_create` after the API compatibility update | Deploy the retry-key fix. The old code reused the same key after changing request parameters. Keys now include a fingerprint of the exact Checkout request, while identical retries keep the same key. No key rotation, billing-record deletion, or Stripe/Vercel variable change is needed for this error. |
